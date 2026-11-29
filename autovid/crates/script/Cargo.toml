@@ -1,0 +1,19 @@
+[package]
+name = "autovid-script"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "AutoVid script stage: transcripts + scene log -> a food vlog's story as an EDL, and the EDL lint."
+
+[dependencies]
+autovid-core = { path = "../core" }
+autovid-llm = { path = "../llm" }
+autovid-media = { path = "../media" }
+autovid-music = { path = "../music" }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[lints]
+workspace = true

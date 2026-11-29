@@ -1,0 +1,24 @@
+[package]
+name = "autovid-web"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "AutoVid web UI backend (JSON API + static page) and desktop launcher."
+
+[dependencies]
+autovid-core = { path = "../core" }
+autovid-media = { path = "../media" }
+autovid-llm = { path = "../llm" }
+autovid-music = { path = "../music" }
+autovid-analyze = { path = "../analyze" }
+autovid-script = { path = "../script" }
+autovid-storyboard = { path = "../storyboard" }
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+uuid = { version = "1", features = ["v4"] }
+# Blocking HTTP server: every pipeline call below is sync (rusqlite, ureq, ffmpeg spawns).
+tiny_http = "0.12"
+
+[lints]
+workspace = true

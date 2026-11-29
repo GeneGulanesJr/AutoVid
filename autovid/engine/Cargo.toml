@@ -1,0 +1,35 @@
+[package]
+name = "autovid-engine"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Renders and previews an AutoVid cut: an EDL of the catalog, or a project folder from `autovid engine-export`."
+
+[dependencies]
+fframes = { workspace = true, features = ["compile-time-svgtree", "cli"] }
+clap = { version = "4.3.4", features = ["derive"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+# `--edl`: the cut straight from the AutoVid catalog
+autovid-core = { path = "../crates/core" }
+autovid-media = { path = "../crates/media" }
+
+# `--renderer cpu|skia-cpu|gpu`: Skia on Metal on macOS, on Vulkan everywhere else
+[target.'cfg(target_os = "macos")'.dependencies]
+fframes_skia_renderer = { workspace = true, features = ["metal", "cli"] }
+fframes_native_player = { workspace = true, features = ["metal", "audio"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+fframes_skia_renderer = { workspace = true, features = ["vulkan", "cli"] }
+fframes_native_player = { workspace = true, features = ["vulkan", "audio"] }
+
+# Windows links the prebuilt FFmpeg in .deps (see autovid/dev-env.cmd); elsewhere build codecs.
+[target.'cfg(not(windows))'.dependencies]
+fframes = { workspace = true, features = ["h264", "libav-agree-gpl", "build-portable"] }
+
+[[bin]]
+name = "autovid-engine"
+path = "src/main.rs"
+
+[lints]
+workspace = true

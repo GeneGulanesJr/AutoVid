@@ -1,0 +1,17 @@
+[package]
+name = "autovid-llm"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "AutoVid model clients: the OpenAI-compatible VLM and Liquid's d1 decisions API with heuristic fallbacks."
+
+[dependencies]
+autovid-core = { path = "../core" }
+base64 = "0.22"
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+ureq = "3"
+
+[lints]
+workspace = true
