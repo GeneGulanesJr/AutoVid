@@ -1,0 +1,18 @@
+[package]
+name = "autovid-analyze"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "AutoVid analysis stages: VLM temporal map, scene cut/catalog, organization, boundary benchmark."
+
+[dependencies]
+autovid-core = { path = "../core" }
+autovid-media = { path = "../media" }
+autovid-llm = { path = "../llm" }
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+unicode-normalization = "0.1"
+
+[lints]
+workspace = true

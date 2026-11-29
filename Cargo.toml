@@ -55,6 +55,10 @@ members = [
     "examples/lottie",
     "examples/svg-in-3d",
     "examples/anamorphic-video",
+    # AutoVid's engine (renders/previews projects exported by `autovid engine-export`)
+    "autovid/engine",
+    # AutoVid's pipeline (the Rust port of the Python app): core, media, llm, music, ...
+    "autovid/crates/*",
 ]
 
 [workspace.lints.rust]
