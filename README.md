@@ -1,222 +1,419 @@
-# AutoVid
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="landing/brand/fframes-wordmark-dark.svg" />
+    <img alt="fframes" src="landing/brand/fframes-wordmark.svg" width="360" />
+  </picture>
+</p>
 
-AI-powered automatic video editor: point it at a folder of raw footage, and it
-ingests, understands, organizes and rough-cuts the material with minimal
-manual intervention.
+<p align="center">
+  <b>Video vibe coding framework that is actually fast.</b>
+</p>
 
-Pipeline (each stage is resumable and logged; originals are never modified):
+<p align="center">
+  <a href="https://crates.io/crates/fframes"><img alt="crates.io" src="https://img.shields.io/crates/v/fframes.svg" /></a>
+  <a href="https://docs.rs/fframes"><img alt="docs.rs" src="https://img.shields.io/docsrs/fframes" /></a>
+  <a href="./LICENSE.txt"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue.svg" /></a>
+  <a href="https://x.com/fframes_rust"><img alt="@fframes_rust on X" src="https://img.shields.io/badge/X-@fframes__rust-black.svg" /></a>
+</p>
 
-1. **ingest** — discover videos, dedupe by content hash, store ffprobe
-   metadata, generate contact-sheet thumbnails.
-2. **sample** — ffmpeg scene-change detection + fixed-interval grid frames
-   with motion metrics.
-3. **analyze** — per-window decisions from the local decision layer
-   (DecisionMCP / d1-omni) drive adaptive frame extraction; a cloud VLM
-   describes each window into a structured temporal map.
-4. **cut** — D1-verified scene boundaries, candidate segments accepted by the
-   decision layer, clips extracted with full source provenance.
-5. **organize** — tag segments, flag quality, suggest recoverable filenames.
-6. **storyboard** — objective/duration/style → script + storyboard (LLM agent
-   with a deterministic planner fallback) → compiled, editable EDL.
-7. **review** — minimal web UI for the catalog and the EDL.
+https://github.com/user-attachments/assets/9fdfd7b6-121b-4b49-bbf4-6f34d240f3a5
 
-## The app
+---
 
-Non-technical entry point — one command, one window:
+## What is it for 
+
+fframes is a framework for rendering videos from code. Assuming you are not going to write the thousands lines of code fora video yourself our goal is **quick and efficient** iteration speed for your AI agent, **great and useful real time preview for you**, and **fastest in industry rendering speed** (we are over 30x faster than remotion).
+
+## Get started 
+
+Start with a skill and ask your favorite AI agent to make something you want. Then iterate.
+
+```sh
+npx skills add https://fframes.studio
+```
+
+## Here is how your videos composed in the code 
+
+Every frame is an SVG tree returned by a Rust function, written with the `svgr!` macro. From
+[examples/hello-world](examples/hello-world/src/hello_world.rs), shortened: a square moves along a timeline and a line
+of text prints the current frame.
+
+<details>
+<summary><b>Show the code</b></summary>
+
+```rust
+impl Video for HelloWorldVideo<'_> {
+    const FPS: usize = 30;
+    const WIDTH: usize = 1920;
+    const HEIGHT: usize = 1080;
+
+    fn duration(&self) -> fframes::Duration<'_> {
+        fframes::Duration::Seconds(30.)
+    }
+
+    fn audio(&self) -> AudioMap<'_> {
+        AudioMap::none()
+    }
+
+    fn render_frame(&self, frame: Frame, ctx: &FFramesContext) -> fframes::Svgr<'_> {
+        fframes::svgr!(
+            <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 1920 1080"
+                width={ctx.current_video_size.width}
+                height={ctx.current_video_size.height}
+            >
+                <rect
+                    x="400"
+                    y="400"
+                    width="200"
+                    height="200"
+                    fill="blue"
+                    transform={frame.animate(fframes::timeline!(
+                        at 0., animate Transform::translate(0, 0) => Transform::translate(200, 480), Easing::Linear,
+                        at 2. => 6.0, animate Transform::translate(200, 480) => Transform::translate(750, -400), Easing::Linear,
+                        at 6.0 => 10.0, animate Transform::translate(750, -400) => Transform::translate(1310, 480), Easing::Linear,
+                    ))}
+                />
+
+                <text
+                    x="100"
+                    y="440"
+                    font-family="JetBrains Mono"
+                    font-size="74"
+                    font-weight="500"
+                    fill="#3b5563"
+                >
+                    {format!("This frame index: {}, second: {:.2}", frame.index, frame.seconds())}
+                </text>
+            </svg>
+        )
+    }
+}
+```
+
+</details>
+
+## Inspiration
+
+Here is a list of some of the examples we store in the repo. Feel free to ~~inspire~~ steal them for your videos. Click an example name to browse its source, or a poster for a preview.
+
+#### [fframes-intro](examples/fframes-intro)
+
+The 128 second [launch video](https://x.com/0xfflock/status/2104432561200279774), everything placed on the beat grid of its soundtrack.
+
+<a href="https://github.com/user-attachments/assets/9fdfd7b6-121b-4b49-bbf4-6f34d240f3a5">
+  <img alt="Watch fframes-intro" src="examples/_previews/fframes-intro.jpg" width="640" />
+</a>
+
+#### [made-of-motion](examples/made-of-motion)
+
+A 20 second promo with pixel objects, a perspective carousel, thermal shaders and per-exposure vector ink, an adaptation of a reference film.
+
+<a href="https://github.com/user-attachments/assets/3c51ccae-3541-4c79-817c-f544cf83e415">
+  <img alt="Watch made-of-motion" src="examples/_previews/made-of-motion.jpg" width="480" />
+</a>
+
+#### [hello-world](examples/hello-world)
+
+A simple "hello world" video. A good start if you want to really read the code.
+
+<a href="https://github.com/user-attachments/assets/4731c533-c120-44d0-8022-e09600d0c52f">
+  <img alt="Watch hello-world" src="examples/_previews/hello-world.jpg" width="640" />
+</a>
+
+#### [arm](examples/arm)
+
+An animated robo arm movement video using 3D capabilities.
+
+<a href="https://github.com/user-attachments/assets/f752ebc6-6d7c-4304-abb6-27becc64801c">
+  <img alt="Watch arm" src="examples/_previews/arm.jpg" width="640" />
+</a>
+
+#### [signal-lab](examples/signal-lab)
+
+A 24 second motion study: product UI, data storytelling and a technical explainer.
+
+<a href="https://github.com/user-attachments/assets/d03e5fe7-4782-4a67-9571-e435ed367477">
+  <img alt="Watch signal-lab" src="examples/_previews/signal-lab.jpg" width="640" />
+</a>
+
+
+#### [beta](examples/beta)
+
+A complicated multi-scene example (our beta announce video).
+
+<a href="https://github.com/user-attachments/assets/fee736cc-e6e4-4ad6-b2a8-ca2ad287ab53">
+  <img alt="Watch beta" src="examples/_previews/beta.jpg" width="640" />
+</a>
+
+#### [marketing](examples/marketing)
+
+Our announcement video from 2021. With audio visualization.
+
+<a href="https://github.com/user-attachments/assets/963e7f80-e13a-44a2-95de-63684e175006">
+  <img alt="Watch marketing" src="examples/_previews/marketing.jpg" width="640" />
+</a>
+
+#### [shaders](examples/shaders)
+
+GPU shader layers composed with SVG: an SkSL background and a Shadertoy raymarcher clipped into a card.
+
+<a href="https://github.com/user-attachments/assets/2a97f8d0-abb9-4b24-9149-cde560b1efcb">
+  <img alt="Watch shaders" src="examples/_previews/shaders.jpg" width="640" />
+</a>
+
+#### [shader-mode](examples/shader-mode)
+
+A 31-second shader promo with reference audio, a moving panel wall, native preview footage and 18 GPU shader programs, rendered with Skia on Metal or Vulkan.
+
+The preview is silent: its soundtrack is not in the repository.
+
+<a href="https://github.com/user-attachments/assets/53bed61f-6478-471b-81c1-125a3054ee18">
+  <img alt="Watch shader-mode" src="examples/_previews/shader-mode.jpg" width="640" />
+</a>
+
+#### [neon-triangle](examples/neon-triangle)
+
+A minimal shader clip built to make banding and motion artifacts easy to spot.
+
+<a href="https://github.com/user-attachments/assets/8f15791f-0dc4-4589-bec4-c63e4ec0f912">
+  <img alt="Watch neon-triangle" src="examples/_previews/neon-triangle.jpg" width="640" />
+</a>
+
+
+#### [svg-in-3d](examples/svg-in-3d)
+
+An svgr UI on the screen of a turning 3D monitor, showing a 3D cube with the svgr logo: four nested levels of SVG and 3D that never leave the GPU.
+
+<a href="https://github.com/user-attachments/assets/09432a37-4bd9-42ac-b068-ce92f59695af">
+  <img alt="Watch svg-in-3d" src="examples/_previews/svg-in-3d.jpg" width="640" />
+</a>
+
+#### [captions](examples/captions)
+
+A showcase of different effects available for `Captions` module in fframes
+
+<a href="examples/_previews/captions.png">
+  <img alt="Caption presets and custom word highlights" src="examples/_previews/captions.png" width="640" />
+</a>
+
+#### [audio-announce](examples/audio-announce)
+
+Beautiful sound waves audio visualization + subtitles for your video.
+
+<a href="https://github.com/user-attachments/assets/2b6706b8-562d-41fe-97aa-cc8198980001">
+  <img alt="Watch audio-announce" src="examples/_previews/audio-announce.jpg" width="640" />
+</a>
+
+#### [podcast](examples/podcast)
+
+An audio visualization for a podcast placeholder video.
+
+<a href="https://github.com/user-attachments/assets/602f32c6-4c4c-4d07-b5e9-da5e9dfe80ad">
+  <img alt="Watch podcast" src="examples/_previews/podcast.jpg" width="640" />
+</a>
+
+#### [teej-podcast](examples/teej-podcast)
+
+Teej's podcast with 2 speakers video and chapters visualization.
+
+<a href="https://github.com/user-attachments/assets/fb57ae04-f908-4787-9ef0-bd440d36b1a4">
+  <img alt="Watch teej-podcast" src="examples/_previews/teej-podcast.jpg" width="640" />
+</a>
+
+
+#### [tiktok](examples/tiktok)
+
+A TikTok-like vertical video with audio visualization 
+
+<a href="https://github.com/user-attachments/assets/20dda3c9-8c44-4ea9-9663-860527d635be">
+  <img alt="Watch tiktok" src="examples/_previews/tiktok.jpg" width="240" />
+</a>
+
+#### [lottie](examples/lottie)
+
+An 18 second vertical launch video for Lottie support: every animation is a Lottie file and the music is synthesized in Rust.
+
+<a href="https://github.com/user-attachments/assets/3736d334-624b-42b5-870d-0afd39cfe3ff">
+  <img alt="Watch lottie" src="examples/_previews/lottie.jpg" width="240" />
+</a>
+
+#### [conference-splash-screen](examples/conference-splash-screen)
+
+One splash screen per conference talk, rendered in batch.
+
+<a href="https://github.com/user-attachments/assets/066d349e-aad6-4d03-b76b-25ad8ccdf8eb">
+  <img alt="Watch conference-splash-screen" src="examples/_previews/conference-splash-screen.jpg" width="640" />
+</a>
+
+#### [low-poly-art](examples/low-poly-art)
+
+A renderer stress test: animal art with a lot of polygons.
+
+<a href="https://github.com/user-attachments/assets/71f0b506-e37b-4e56-8064-b9bbc57cdfad">
+  <img alt="Watch low-poly-art" src="examples/_previews/low-poly-art.jpg" width="640" />
+</a>
+
+#### [pixel-memory](examples/pixel-memory)
+
+My dog's memorial video generator (totally randomized).
+
+<a href="https://github.com/user-attachments/assets/fdddfc5e-72f2-4e5f-8ebe-892b9025ee1f">
+  <img alt="Watch pixel-memory" src="examples/_previews/pixel-memory.jpg" width="640" />
+</a>
+
+## Without an agent
+
+```sh
+cargo install --locked cargo-fframes
+cargo fframes new my-video
+cd my-video && cargo run --release -- preview
+```
+
+From this repository, preview any example with `just preview <example>`:
+
+```sh
+just preview hello-world
+just preview teej-podcast --software-decode
+```
+
+The preview timeline sits below landscape and square videos and to the left of portrait videos.
+Drag the filmstrip to scrub, or click a scene marker to pause on its first frame. Use `[` and `]`
+to jump between scenes and `,` and `.` to step one frame. Press `Space` to play or pause, or `T`
+to hide the timeline and expand the video.
+
+On macOS the studio tries VideoToolbox for supported source videos and falls back to software
+for unsupported formats. `preview --software-decode` uses the CPU for decoding while keeping
+the selected drawing backend. Playback and filmstrip workers release idle source decoders.
+The GPU preview draws each scene through Skia directly into the window drawable or swapchain.
+The default buffer holds up to four prepared scene trees, and only the frame under the pointer
+is prepared while you drag the timeline. Decoders reuse the pixel buffers of frames that no
+scene tree holds any more. The CPU backend draws directly into the window buffer.
+
+`cargo fframes new` takes `--template single-scene|multi-scene`, `--format landscape|portrait|square|uhd`, `--fps`,
+`--title` and `--backend`. On macOS and Linux (arm64, x86_64) the first build downloads prebuilt Skia and ffmpeg
+libraries and takes under a minute on a fast machine; other targets and feature combinations
+compile them from source (up to ~20 minutes). Later builds take seconds. `--backend cpu` skips Skia (no preview window, slower renders). To track `main`, install with
+`--git https://github.com/dmtrKovalenko/fframes`.
+
+## Requirements
+
+[Rust](https://www.rust-lang.org/learn/get-started) and, for working on the editor, [NodeJS](https://nodejs.org/en/download/).
+fframes links ffmpeg's libav libraries statically. A prebuilt build is downloaded for macOS and Linux (arm64 and x86_64) and
+compiled from source for other targets or `FFMPEG_FORCE_BUILD=1`; either way the system encoders they link against have to be installed.
+
+The examples enable `fframes/build-portable` on native non-Windows targets. CI builds the
+whole workspace, combining the examples' x264, x265, VPX and Opus features; no published
+FFmpeg archive currently matches that combination, so it falls back to a source build.
+Without `build-portable`, that build uses `-march=native -mtune=native`. Caching it and
+restoring it on a runner with a different CPU can cause `SIGILL` (illegal instruction).
+The feature omits those flags for source builds while keeping matching prebuilt downloads
+enabled, and also applies to FFmpeg used by the compile-time media macro.
+
+Within this workspace, use the same setting for native builds that will be cached or run on
+other machines:
+
+```toml
+[target.'cfg(not(any(target_arch = "wasm32", windows)))'.dependencies]
+fframes = { workspace = true, features = ["build-portable"] }
+```
+
+`build-portable` also enables FFmpeg's source-build support, so the examples exclude Windows
+(which links a shared FFmpeg installation) and browser targets. Setting `FFMPEG_MARCH` or
+`FFMPEG_MTUNE`, even to an empty string, bypasses prebuilt downloads; prefer the feature when
+you want portable source fallbacks and prebuilt downloads.
+
+<details>
+<summary><b>macOS</b></summary>
+
+```sh
+brew install pkg-config ffmpeg x264 x265 opus nasm ninja
+```
+
+</details>
+
+<details>
+<summary><b>Linux</b></summary>
+
+for debian based distros:
+```sh
+sudo apt-get install -y yasm nasm ffmpeg libx264-dev libx265-dev libopus-dev libclang-dev clang ninja-build libvpx-dev libasound2-dev
+```
+
+for arch based distros:
+```sh
+sudo pacman -S ninja yasm nasm ffmpeg x264 x265 opus clang
+```
+
+for nix users:
+```sh
+nix-shell
+```
+
+</details>
+
+<details>
+<summary><b>Windows</b></summary>
+
+On Windows ffmpeg is not compiled from source. Instead fframes links a prebuilt **FFmpeg 9.0** shared build
+(for example `ffmpeg-n9.0-latest-win64-gpl-shared-9.0.zip` from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds/releases/tag/latest))
+and needs LLVM for bindgen:
+
+```powershell
+winget install LLVM.LLVM
+# unzip the ffmpeg build somewhere, then point the build to it:
+$env:FFMPEG_DIR = "C:\ffmpeg-n9.0-latest-win64-gpl-shared-9.0"
+$env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
+# the ffmpeg DLLs must be reachable when building (proc macros load them) and running
+$env:PATH = "$env:FFMPEG_DIR\bin;$env:PATH"
+```
+
+`vcpkg install ffmpeg` works as well instead of `FFMPEG_DIR`. Codecs come from the prebuilt build, so leave the
+codec features (`h264`, `h265`, ...) off: they request a from-source ffmpeg build which is not supported on Windows.
+
+</details>
+
+<details>
+<summary><b>Codecs</b></summary>
+
+Cargo features of the `fframes` crate choose which codecs and hardware acceleration libraries are linked:
+
+```toml
+[dependencies]
+# this will enable and try to link libx264 during the build
+fframes = { version = "1", features = ["h264", "libav-agree-gpl"] }
+```
+
+All the build and linking of codecs and other system libs are leveraging the ffmpeg build system, so for
+troubleshooting please refer the [ffmpeg compilation guide](https://trac.ffmpeg.org/wiki/CompilationGuide).
+
+</details>
+
+<details>
+<summary><b>Troubleshooting</b></summary>
+
+- **Build fails in `ffmpeg-sys-fframes`:** a system library from the list above is missing (`nasm`, `pkg-config`, the codec packages).
+- **Build fails in the Skia bindings with a bindgen or libclang error** (only when Skia is compiled from source, e.g. with
+  both `metal` and `vulkan` enabled): point `LIBCLANG_PATH` at a working libclang,
+  on macOS Xcode's: `export LIBCLANG_PATH=$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib`.
+- **Text renders in the wrong font:** `inspect` reports `No match for ... font-family`; put the font file in the
+  project's `media/` folder and use its exact family name.
+
+</details>
+
+## Working on fframes
+
+Agents working on fframes itself should start from [AGENTS.md](AGENTS.md). For humans, install the
+[just](https://github.com/casey/just) command runner and init the repo:
 
 ```bash
-.venv/Scripts/pip install -e ".[app]"   # pywebview (native window shell)
-.venv/Scripts/autovid app               # opens the AutoVid window
+npm install --global pnpm # the package manager for the nodejs based editor
+cargo install --locked just cargo-watch wasm-bindgen-cli wasm-pack
+just init-repo
+just watch-editor # in a separate terminal, to work on the editor
 ```
 
-The window has every step: **Setup** (first-run checks for ffmpeg /
-DecisionMCP / VLM key, and a settings page that writes your `.env` — paste
-your API key there, values are masked after saving), **Pipeline** (pick a
-footage folder, run sample → analyze → cut → organize with live progress),
-**Catalog** (searchable segments), **Review** (approve/reject flagged
-segments), **Storyboard** (plan Script · Storyboard · EDL: generate, scene
-cards with trim/lock/swap/reorder, script editor, version history, approve,
-compile to an EDL), **Music** (pick a song → beat-aligned cut with the music
-as the audio track), **EDL** (edit any plan, validate it, re-render).
-Without pywebview the
-app falls back to your browser automatically; `autovid app --browser` forces
-that. `autovid app --make-launcher` writes a double-clickable `AutoVid.bat`
-to your Desktop (`%USERPROFILE%\Desktop`, assuming the repo's `.venv`).
+## License
 
-## Quick start (CLI)
-
-Everything the app does is also scriptable:
-
-```bash
-py -3.10 -m venv .venv
-.venv/Scripts/pip install -e ".[dev]"
-copy .env.example .env        # set AUTOVID_VLM_API_KEY (cloud VLM)
-
-.venv/Scripts/autovid ingest C:/path/to/footage
-.venv/Scripts/autovid sample --all
-.venv/Scripts/autovid analyze --all
-.venv/Scripts/autovid cut --all
-.venv/Scripts/autovid status
-```
-
-Then turn the catalog into cuts:
-
-```bash
-.venv/Scripts/autovid agent "60s hike recap" --duration 45    # script + storyboard (agent, planner fallback) → EDL
-.venv/Scripts/autovid storyboard "60s hike recap" --duration 45   # EDL straight from accepted segments
-.venv/Scripts/autovid boards                                  # list saved storyboards
-.venv/Scripts/autovid render <edl_id>                            # rough-cut preview MP4
-.venv/Scripts/autovid musicvideo C:/path/to/song.mp3              # beat-aligned cut to music
-.venv/Scripts/autovid search "campfire"                          # text search over segments
-.venv/Scripts/autovid approve 42                                 # human review verdicts
-.venv/Scripts/autovid bench truth.json                           # baseline vs decision-guided
-```
-
-ffmpeg/ffprobe are resolved from `AUTOVID_FFMPEG_DIR`, then `PATH`, then the
-vendored static build in `.tools/ffmpeg*/bin`.
-
-The decision layer is [DecisionMCP](../DecisionMCP) (`DECISIONMCP_URL`,
-default `http://127.0.0.1:8765/mcp`): d1-omni answers bounded questions
-(sampling policy, boundary verification, clip acceptance) in one forward pass
-per call, while the cloud VLM does the expensive descriptive work. With
-`AUTOVID_DECISION_MODE=auto` the pipeline keeps running on documented
-heuristics when the server is down; every decision is logged to the
-`decisions` table either way, so decision-guided processing stays measurable
-against the fixed-interval baseline.
-
-## Storyboards: Script · Storyboard · EDL
-
-`autovid agent` (or the **Storyboard** tab) plans an edit as three logically
-separate artifacts:
-
-- **Script** — narration, dialogue and on-screen text per story beat.
-- **Storyboard** — ordered scenes referencing catalog segments, with
-  alternative shots, open issues and confidence.
-- **EDL** — compiled from the storyboard: exact ranges and timeline
-  positions.
-
-The agent is a text LLM (`AUTOVID_AGENT_MODEL`, defaulting to the VLM
-endpoint) that sees only a digest of the segment catalog — it cannot invent
-footage. A draft referencing unknown segments or beats gets exactly one
-repair round, then the deterministic planner takes over (the storyboard
-records its origin either way). Every save is an append-only version and
-`restore` brings an old version back as a new one; editing the script marks
-the scenes illustrating a changed beat *stale*; scenes can be **locked** so
-a full regeneration keeps them at their positions. **Compile** turns a
-storyboard into an editable EDL — re-compiles update the same EDL id, so
-render history and the staged-clip cache survive — and rendering refuses an
-EDL with validation errors (unknown segments, bad ranges, timeline overlaps,
-mixed resolutions; `✓ Validate` in the EDL tab lists them item by item).
-
-## Web API
-
-`autovid serve` (the same FastAPI app the app window runs; the window also
-auto-starts DecisionMCP) exposes the UI and a JSON API on
-`127.0.0.1:8766` — localhost only, no auth (local tooling, like
-DecisionMCP's server). Catalog reads and edits are plain REST:
-`/api/assets`, `/api/segments` (filters `asset_id`, `q`, `status`, `limit`),
-`/api/edls`, `/api/settings`, `/api/setup`. EDL writes are full-document
-replaces: `PUT /api/edls/{id}` and `POST /api/edls` require the complete
-`items` list, and `GET /api/edls/{id}/validate` returns item-level issues
-(errors block rendering). Storyboards live at `/api/storyboards`:
-`POST /api/storyboards/generate` (job; planner fallback when no VLM key),
-`GET/PUT /api/storyboards/{id}` (PUT is a full-document replace, validated
-against the catalog), `PUT /api/storyboards/{id}/script` (marks dependent
-scenes stale), `POST …/regenerate` (job; `{"scene_id": …}` for a single
-scene — locked scenes survive a full regeneration), `POST …/compile`,
-`POST …/approve`, `POST …/restore`.
-
-Anything that takes minutes — pipeline stages, EDL renders, music planning —
-runs as a background **job**: the POST returns a job view immediately; poll
-`GET /api/jobs/{id}` until `state` is `done` (payload in `result`) or
-`error` (message in `error`). One job runs at a time (the pipeline is
-sequential per catalog), a POST that arrives while another job is running is
-rejected with `409` — jobs are not queued — and the last 50 jobs are kept.
-`POST /api/edls/{id}/render` and `POST /api/music/plan` are job endpoints —
-they used to block and return the finished payload, so external callers must
-poll now. Job results carry local file paths; the server also serves renders
-at `GET /renders/{edl_id}/{name}` and segment clips at
-`GET /clips/{segment_id}`.
-
-## Performance notes
-
-The pipeline is ffmpeg-bound, and the fast paths are built around that:
-
-- One decode serves both contact-sheet grids and scene-change detection
-  (split filtergraph); dense sampling windows seek the input instead of
-  decoding from 0.
-- Renders concat with stream copy; a clip re-encodes only when it carries a
-  fade (music renders also re-encode the audio track). Re-renders
-  reuse staged per-item clips in `catalog/renders/<edl_id>/` (named by
-  segment + trim provenance), so a one-item edit re-extracts that item, not
-  the whole timeline — those `item_*.mp4` files are the cache, not garbage;
-  deleting a render dir drops it.
-- SQLite runs WAL + `synchronous=NORMAL` with per-thread cached connections
-  in the web app; analysis rows are upserted, so re-analyzing a window is
-  idempotent.
-- The decision layer keeps one persistent MCP session and the VLM one pooled
-  HTTP client per pipeline run, reused across every call in that run.
-- CLI commands import numpy/PIL/librosa only when the invoked command needs
-  them.
-
-Catalogs upgrade themselves: the SQLite schema is versioned
-(`PRAGMA user_version`, currently v4) and an older catalog is migrated in
-place on first connect — duplicate analysis rows collapse to the newest per
-window, and pre-v4 catalogs gain the storyboard tables plus
-`edls.storyboard_id`.
-
-Run tests: `.venv/Scripts/python -m pytest` (real ffmpeg on synthetic clips,
-mocked model calls — no network, no API key needed).
-
-## Speech-to-text (transcribe + script stages)
-
-`autovid transcribe --all` fills the `transcripts` table; `autovid script "<objective>" --duration 60`
-then has the LLM pick the spoken lines that tell the story (speech-only EDL, render as usual).
-
-**One-command GPU setup:** `autovid setup-whisper` downloads the whisper.cpp Vulkan build, the
-`ggml-large-v3.bin` model and the silero VAD model into `~/.whisper-vulkan` (override with
-`AUTOVID_WHISPERCPP_DIR`), checks them against the sha256 hashes and sizes pinned in
-`autovid/whisper_setup.py`, and runs a one-second self-test that fails loudly if whisper.cpp
-silently falls back to the CPU (update your GPU driver, then re-run). Re-runs only download
-or extract what is missing or changed.
-
-Backends (`AUTOVID_WHISPER_BACKEND`, default `auto`):
-
-- **whispercpp** (AMD/Intel/NVIDIA GPU via Vulkan). Manual fallback for the command above: put a
-  Windows Vulkan build of whisper.cpp at
-  `~/.whisper-vulkan/bin/whisper-cli.exe` (e.g. `whisper-*-windows-vulkan-x64.zip` from
-  lemonade-sdk/whisper.cpp-rocm releases), plus `models/ggml-large-v3.bin`
-  (huggingface.co/ggerganov/whisper.cpp) and `models/ggml-silero-v5.1.2.bin`
-  (huggingface.co/ggml-org/whisper-vad). Override the folder with `AUTOVID_WHISPERCPP_DIR`.
-  A warning is logged if whisper.cpp ran on the CPU instead of the GPU.
-- **faster-whisper** (CPU, or NVIDIA CUDA). Used when the whisper.cpp executable is absent.
-
-## One command: footage folder → story
-
-```
-autovid run "C:\path\to\footage" --objective "a food vlog: a day at the mall, then breakfast"
-```
-
-Runs ingest → sample → transcribe → analyze, then (with `--objective`) writes the story, lints it and renders a
-preview. The catalog lives in `catalog/<folder name>` (override with `--data-dir`); re-running only does what is
-missing, so you can add footage and run it again (`--force` redoes transcribe and analyze). Add `--catalog` to also
-run `cut` and `organize` after analyze, building the segment catalog (segments, clips, tags) in the same pass. It
-first makes one real call to your VLM, so a bad key, base URL, model or parameter stops the run immediately with
-the server's own reason (the Settings page has the same **Test connection** button).
-
-- `autovid check [edl]` lints an EDL: footage that plays twice, food shots that look the same, tiny clips, food
-  share of the runtime, a timelapse used too much, mixed formats. Exits non-zero on a defect. `script` and `run`
-  print it automatically.
-- `autovid verify [edl]` inspects the finished render against its EDL: duration, cut placement (a scene-score spike
-  is expected at every planned boundary), mid-shot pops, frozen stretches, per-item loudness/clipping/silence. It
-  also writes contact sheets (one grid per item + an overview of the whole cut) and a waveform PNG with the cut
-  marks on it into `catalog/renders/<edl_id>/verify/` — the artifacts a reviewer or agent reads instead of watching
-  video. `--json` prints the machine-readable report on stdout (progress on stderr); exits non-zero on a defect.
-  See `docs/verify-loop.md`.
-- `autovid analyze --force` re-analyzes assets already analyzed (replacing, never duplicating, their rows).
-- Clips up to 10 minutes are analyzed in 8 s windows (`AUTOVID_FINE_WINDOW_S`), so a dish or reaction is placed to
-  seconds, not a minute; longer footage keeps the 60 s windows.
-- Each clip is tagged from its metadata and transcript: `speech` (skips the visual highlight gate in `cut`),
-  `timelapse` (at most one food shot), `other_camera` and `no_audio` (the renderer conforms them so clips from
-  different cameras join cleanly).
-- The desktop app has the same stages (Transcribe, Story) and settings.
+fframes is released under the [MIT License](./LICENSE.txt).

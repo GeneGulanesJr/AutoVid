@@ -1,0 +1,37 @@
+[package]
+name = "fframes-editor-controller"
+description = "Helper wasm module that provies fframes bindings for the web WASM editor"
+license = "MIT"
+version = "1.4.1"
+authors = ["Dmitriy Kovalenko <dmtr.kovalenko@outlook.com>"]
+edition = "2024"
+homepage = "https://fframes.studio"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+lazy_static = "1.4.0"
+console_error_panic_hook = "0.1.7"
+wasm-bindgen-futures = "0.4.42"
+wasm-bindgen = { workspace = true, features = ["serde-serialize"] }
+js-sys = "0.3.77"
+futures = "0.3.31"
+serde-wasm-bindgen = "0.6.5"
+fframes = { workspace = true }
+getrandom = { version = "0.2.15", features = ["js"] }
+
+[features]
+# Optional SVG word-caption renderer; subtitle parsing is always available.
+captions = ["fframes/captions"]
+# Lottie `.json` files of the dynamic media folder (`fframes/lottie`)
+lottie = ["fframes/lottie"]
+
+
+
+# See fframes-media/Cargo.toml: docs.rs cannot build FFmpeg from source.
+[package.metadata.docs.rs]
+rustc-args = ["--cfg", "fframes_docsrs"]
+
+[lints]
+workspace = true
