@@ -56,7 +56,8 @@ def build_windows(duration_s: float, *, coarse_window_s: float = 60.0) -> list[t
         coarse_window_s = 60.0
     edges: list[float] = [0.0]
     t = coarse_window_s
-    while t < duration_s - 0.01:
+    # A remainder under 0.5 s joins the previous window: it can start after the last frame (96.0 of 96.013 s).
+    while t < duration_s - 0.5:
         edges.append(round(t, 3))
         t += coarse_window_s
     edges.append(round(duration_s, 3))
@@ -194,7 +195,8 @@ def analyze_asset(
                 hottest = max(frames[1:], key=lambda r: r["motion_score"] or 0.0)
                 half = settings.grid_interval_s / 2
                 for offset in (-half, half):
-                    ts = min(max(hottest["ts"] + offset, start), end - 0.05)
+                    # The container runs past the last frame (one 24 fps frame is 0.042 s): stay 0.5 s inside.
+                    ts = min(max(hottest["ts"] + offset, start), max(end - 0.5, start))
                     path = (
                         settings.assets_dir / asset_id / "dense"
                         / f"insp_{start:.3f}_{ts:.3f}.jpg"

@@ -4,8 +4,8 @@ Creates a throwaway catalog, ingests + samples tools/bench_fixture.py output,
 then runs bench.run_benchmark twice against the same fixture:
 
 - ``synthetic-heuristic`` — baseline vs the heuristic decision layer (no model).
-- ``synthetic-d1``        — baseline vs the live d1-omni decision layer
-  (requires the DecisionMCP server; skipped when it is down).
+- ``synthetic-d1``        — baseline vs the live d1 decision layer
+  (requires AUTOVID_LIQUID_API_KEY; skipped without it).
 
 The VLM is deliberately unconfigured: windows go unanalyzed (flagged), which
 keeps the run hermetic and free, while the boundary P/R/F1 metric — scdet +
@@ -29,7 +29,7 @@ sys.path.insert(0, str(REPO))
 
 from autovid import db  # noqa: E402
 from autovid.bench import run_benchmark  # noqa: E402
-from autovid.config import Settings  # noqa: E402
+from autovid.config import Settings, get_settings  # noqa: E402
 from autovid.decisions import DecisionClient  # noqa: E402
 from autovid.ingest import ingest_folder  # noqa: E402
 from autovid.sampling import sample_asset  # noqa: E402
@@ -49,18 +49,12 @@ def main() -> None:
     for row in conn.execute("SELECT id FROM assets").fetchall():
         sample_asset(conn, base, row["id"])
 
-    d1_up = False
-    try:
-        import httpx
-
-        d1_up = httpx.get("http://127.0.0.1:8765/health", timeout=2.0).status_code == 200
-    except Exception:  # noqa: BLE001
-        pass
-    modes = ["heuristic"] + (["d1"] if d1_up else [])
-    print(f"decision modes to run: {modes} (d1 server {'up' if d1_up else 'down'})")
+    key = get_settings().liquid_api_key  # only the d1 key comes from .env; the rest stays hermetic
+    modes = ["heuristic"] + (["d1"] if key else [])
+    print(f"decision modes to run: {modes} (Liquid key {'set' if key else 'not set'})")
 
     for mode in modes:
-        s = base.model_copy(update={"coarse_window_s": 10.0, "decision_mode": mode})
+        s = base.model_copy(update={"coarse_window_s": 10.0, "decision_mode": mode, "liquid_api_key": key})
         decisions = DecisionClient(s, conn)
         started = time.perf_counter()
         rep = run_benchmark(conn, s, vlm=VLMClient(s), decisions=decisions,

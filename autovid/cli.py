@@ -37,6 +37,8 @@ def run(
     objective: str | None = typer.Option(None, help="What the vlog is about. When given, also writes the "
                                          "story, lints it and renders a preview."),
     name: str = typer.Option("story", help="Name of the story EDL."),
+    music: Path | None = typer.Option(None, exists=True, dir_okay=False,
+                                      help="Song to play under the story; food-shot cuts land on its beats."),
     recursive: bool = typer.Option(False, "--recursive/--no-recursive",
                                    help="Scan subfolders (off by default: they often hold earlier outputs)."),
     force: bool = typer.Option(False, "--force", help="Redo transcribe and analyze for every asset."),
@@ -99,7 +101,7 @@ def run(
         console.print("[dim]Add --objective \"…\" to write the story, check it and render a preview.[/dim]")
         return
     try:
-        board, title = write_script(conn, vlm, objective=objective, name=name)
+        board, title = write_script(conn, vlm, objective=objective, name=name, music=music)
     except Exception as e:  # noqa: BLE001
         console.print(f"[red]story: {e}[/red]")
         raise typer.Exit(1)
@@ -440,6 +442,8 @@ def transcribe(
 def script(
     objective: str = typer.Argument(..., help="What the vlog is about, e.g. 'mall day + pancake breakfast'."),
     name: str = typer.Option("script-cut", help="EDL name."),
+    music: Path | None = typer.Option(None, exists=True, dir_okay=False,
+                                      help="Song to play under the cut; food-shot cuts land on its beats."),
     data_dir: Path | None = typer.Option(None, help="Catalog dir (default AUTOVID_DATA_DIR)."),
 ) -> None:
     """LLM orders the spoken lines and food shots into a story (continuity only; needs `transcribe`)."""
@@ -451,7 +455,7 @@ def script(
         settings = settings.model_copy(update={"data_dir": data_dir})
     conn = db.connect(settings.db_path)
     try:
-        board, title = write_script(conn, VLMClient(settings), objective=objective, name=name)
+        board, title = write_script(conn, VLMClient(settings), objective=objective, name=name, music=music)
     except Exception as e:  # noqa: BLE001
         console.print(f"[red]{e}[/red]")
         raise typer.Exit(1)
@@ -767,6 +771,137 @@ def musicvideo(
     with console.status("Rendering…"):
         out = render_edl(conn, settings, board)
     console.print(f"[green]Rendered:[/green] {out}")
+
+
+@app.command()
+def grade(
+    edl_ids: list[str] = typer.Argument(..., help="EDL(s) to grade (see `autovid edls`)."),
+    data_dir: Path | None = typer.Option(None, help="Catalog dir (default AUTOVID_DATA_DIR)."),
+) -> None:
+    """d1 looks at each shot's middle frame and picks its colour look (overcast / lush / golden / night /
+    water / people) and exposure fix; the next render applies them shot by shot."""
+    import tempfile
+
+    from .decisions import DecisionClient
+    from .ffmpeg_io.frames import frame_at
+    from .media import b64_jpeg
+
+    settings: Settings = get_settings()
+    if data_dir is not None:
+        settings = settings.model_copy(update={"data_dir": data_dir})
+    conn = db.connect(settings.db_path)
+    decisions = DecisionClient(settings, conn)
+    looks: dict[tuple[str, float, float], tuple[str, int]] = {}   # same shot in several EDLs → one d1 call
+    with tempfile.TemporaryDirectory() as tmp:
+        for edl_id in edl_ids:
+            board = edl_mod.load(conn, edl_id)
+            for n, item in enumerate(board.items, 1):
+                key = (item.asset_id, item.source_start, item.source_end)
+                if key not in looks:
+                    src = conn.execute("SELECT path FROM assets WHERE id = ?", (item.asset_id,)).fetchone()[0]
+                    _, frame = frame_at(src, (item.source_start + item.source_end) / 2, Path(tmp) / f"{n}.jpg",
+                                        width=768)
+                    v = decisions.decide_look(item.asset_id, item.note or "a vlog shot", b64_jpeg(frame))
+                    looks[key] = (v.look, v.exposure_level)
+                item.look, item.exposure = looks[key]
+                fix = {0: " (brighten)", 2: " (darken)"}.get(item.exposure, "")
+                console.print(f"  {n:2d}. {item.look:8s}{fix:11s} {item.note[:70]}")
+            edl_mod.save(conn, board)
+            counts = {k: sum(1 for i in board.items if i.look == k) for k in dict.fromkeys(i.look for i in board.items)}
+            console.print(f"[green]EDL {board.id}[/green] graded: " + ", ".join(f"{k} {v}" for k, v in counts.items()))
+    decisions.close()
+
+
+@app.command("engine-export")
+def engine_export(
+    edl_id: str = typer.Argument(..., help="EDL to export (see `autovid edls`)."),
+    out: Path = typer.Argument(..., file_okay=False, help="Project folder to write."),
+    data_dir: Path | None = typer.Option(None, help="Catalog dir (default AUTOVID_DATA_DIR)."),
+) -> None:
+    """Export a cut for AutoVid-Engine (fframes): one clip per shot, the song, and project.json.
+    Preview/render it with: autovid-engine --project <out> preview | render -o out.mp4"""
+    from .render import export_project
+
+    settings: Settings = get_settings()
+    if data_dir is not None:
+        settings = settings.model_copy(update={"data_dir": data_dir})
+    conn = db.connect(settings.db_path)
+    board = edl_mod.load(conn, edl_id)
+    with console.status("Extracting shots…"):
+        try:
+            project = export_project(conn, settings, board, out)
+        except Exception as e:  # noqa: BLE001
+            console.print(f"[red]{e}[/red]")
+            raise typer.Exit(1)
+    console.print(f"[green]Exported[/green] {len(board.items)} shots → {project}")
+
+
+def _clock(text: str) -> float:
+    """'1:52' / '112' / '1:52.5' → seconds."""
+    m, _, s = text.rpartition(":")
+    try:
+        return float(m or 0) * 60 + float(s)
+    except ValueError:
+        raise typer.BadParameter(f"not a time: {text!r} (use m:ss)") from None
+
+
+@app.command()
+def music(
+    edl_id: str = typer.Argument(..., help="EDL to put the song on (see `autovid edls`)."),
+    song: Path = typer.Argument(..., exists=True, dir_okay=False, help="Song file."),
+    peak: str = typer.Option(..., help="The song's best moment, m:ss (e.g. 1:52); it lands on the peak shot."),
+    at: list[int] = typer.Option(None, help="Peak shot number(s) (1-based, see `autovid edls`); "
+                                            "default: the LLM picks the shots that show the world."),
+    variants: int = typer.Option(2, help="How many peak shots to try when the LLM picks."),
+    render: bool = typer.Option(True, "--render/--plan-only", help="Render each variation."),
+    data_dir: Path | None = typer.Option(None, help="Catalog dir (default AUTOVID_DATA_DIR)."),
+) -> None:
+    """Score an existing cut with a song: its peak lands on the shot that shows the world, the song comes in
+    earlier at a cut, dips under talking, and the shots after the peak follow its beats. Each variation is
+    saved as a new EDL; the original is untouched."""
+    import uuid
+
+    from .music import analyze_music, pick_heroes, place_song, spoken_items
+    from .render import render_edl
+    from .vlm import VLMClient
+
+    settings: Settings = get_settings()
+    if data_dir is not None:
+        settings = settings.model_copy(update={"data_dir": data_dir})
+    conn = db.connect(settings.db_path)
+    board = edl_mod.load(conn, edl_id)
+    spoken = spoken_items(conn, board.items)
+    with console.status("Analyzing the song…"):
+        analysis = analyze_music(song)
+    try:
+        heroes = [n - 1 for n in at] if at else pick_heroes(VLMClient(settings), board.items, spoken, variants)
+    except Exception as e:  # noqa: BLE001
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(1)
+    if any(not 0 <= h < len(board.items) for h in heroes):
+        console.print(f"[red]--at must be 1–{len(board.items)}[/red]")
+        raise typer.Exit(1)
+
+    peak_s = _clock(peak)
+    for n, hero in enumerate(heroes, 1):
+        variant = board.model_copy(deep=True, update={"id": uuid.uuid4().hex[:12], "name": f"{board.name}-music{n}",
+                                                      "created_at": None, "music_path": str(song)})
+        variant.music_start_s, variant.music_offset_s = place_song(
+            variant.items, spoken, analysis, peak_s=peak_s, hero=hero, min_len=edl_mod.MIN_SHOT_S)
+        edl_mod.save(conn, variant)
+        hero_at = sum(i.source_end - i.source_start for i in variant.items[:hero])
+        clock = lambda s: f"{int(s // 60)}:{s % 60:04.1f}"  # noqa: E731
+        console.print(f"[green]EDL {variant.id}[/green] {variant.name}: peak on shot {hero + 1} at "
+                      f"{clock(hero_at)} ({variant.items[hero].note[:60]}); song from {clock(variant.music_offset_s)} "
+                      f"comes in at {clock(variant.music_start_s)}")
+        if render:
+            with console.status(f"Rendering variation {n}…"):
+                try:
+                    out = render_edl(conn, settings, variant)
+                except Exception as e:  # noqa: BLE001
+                    console.print(f"[red]{e}[/red]")
+                    raise typer.Exit(1)
+            console.print(f"  [green]Rendered:[/green] {out}")
 
 
 @app.command("app")

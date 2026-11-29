@@ -202,7 +202,8 @@ def test_render_conforms_clips_from_different_cameras(tmp_path):
         c.execute("INSERT INTO assets (id, sha256, path, original_path, original_name, duration_s)"
                   " VALUES (?,?,?,?,?,6)", (f"a{n}", f"s{n}", str(p), str(p), name))
         seg = c.execute("INSERT INTO segments (asset_id, start_s, end_s) VALUES (?,0,6)", (f"a{n}",)).lastrowid
-        items.append(EDLItem(clip_id=seg, asset_id=f"a{n}", source_start=1.0, source_end=4.0, audio="clip"))
+        items.append(EDLItem(clip_id=seg, asset_id=f"a{n}", source_start=1.0, source_end=4.0, audio="clip",
+                             transition_in="fade" if n == 0 else "cut"))
     board = EDL(name="mix", items=items)
     out = render_edl(c, Settings(data_dir=tmp_path / "data"), board)
 
@@ -212,6 +213,7 @@ def test_render_conforms_clips_from_different_cameras(tmp_path):
     assert max(b - a for a, b in zip(pts, pts[1:])) < 0.2          # no gaps
     info = probe(out)
     assert abs(info.duration_s - 9.0) < 0.3 and info.has_audio and (info.width, info.height) == (160, 120)
+    assert not list(out.parent.glob("faded_*")) and not list(out.parent.glob("conformed_*"))
 
 
 def test_food_shot_never_replays_footage_the_speech_already_used(conn):

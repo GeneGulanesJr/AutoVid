@@ -168,3 +168,20 @@ def test_board_from_edl_maps_items() -> None:
     assert [s.shots[0].segment_id for s in doc.scenes] == [7, 8]
     assert doc.scenes[0].est_duration_s == 2.5
     assert [b.id for b in script.beats] == ["b1", "b2"]
+
+
+def test_compile_lets_lines_finish_and_floors_short_shots(conn) -> None:
+    # a line runs past shot 1's 4 s tail; shot 2 is 1 s long and silent
+    conn.execute("INSERT INTO transcripts (asset_id, start_s, end_s, text) VALUES ('a1', 3.0, 5.5, 'hi')")
+    conn.commit()
+    doc = StoryboardDocument(scenes=[StoryboardScene(id="s1", beat_id=None, shots=[
+        SceneShot(segment_id=1, asset_id="a1", source_start=0.0, source_end=4.0),
+        SceneShot(segment_id=2, asset_id="a1", source_start=10.0, source_end=11.0),
+        SceneShot(segment_id=2, asset_id="a1", source_start=11.5, source_end=14.0),
+    ], est_duration_s=6.5)])
+    board_id = create_board(conn, name="t", objective="", style="", target_duration_s=0,
+                            document=doc, script=ScriptDocument(storyboard_id=""))
+    items = compile_to_edl(conn, board_id).items
+    assert items[0].source_end == pytest.approx(5.8)   # line end + pad
+    assert items[1].source_end == pytest.approx(11.5)  # floor wanted 12.0, stops at the next shot of the take
+    assert items[2].source_end == 14.0                 # never shortened

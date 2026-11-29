@@ -43,6 +43,7 @@ def extract_clip(
     if reencode:
         cmd += ["-t", f"{end_s - start_s:.3f}",
                 "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
+                "-threads", "4",  # x264 default (1.5x cores) needs ~8 GB per 4K encode and fails at the commit limit
                 "-c:a", "aac", "-movflags", "+faststart"]
     else:
         cmd += ["-t", f"{end_s - start_s:.3f}", "-c", "copy"]

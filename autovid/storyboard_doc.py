@@ -295,6 +295,9 @@ def compile_to_edl(conn: sqlite3.Connection, storyboard_id: str) -> EDL:
         f"SELECT id, asset_id FROM segments WHERE id IN ({placeholders})", seg_ids,
     ).fetchall()
     asset_of = {int(r["id"]): r["asset_id"] for r in asset_rows}
+    if not row["music_path"]:  # music cuts sit on beats; only clip-audio edits get their tails settled
+        edl_mod.settle_ends(conn, [(sh, sh.segment_id, asset_of.get(sh.segment_id, sh.asset_id))
+                                   for sc in document.scenes for sh in sc.shots])
 
     items: list[EDLItem] = []
     timeline = 0.0

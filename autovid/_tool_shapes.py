@@ -1,8 +1,7 @@
-"""Mirrors of the DecisionMCP video tool output schemas.
+"""Output shapes of the d1 decision tools (``d1.py``).
 
-Validating the server's response against these keeps a protocol drift between
-DecisionMCP and AutoVid a loud, typed error instead of silently wrong data.
-The definitions must match decision_mcp/tools/video_*.py on the server side.
+Validating each tool's output against these keeps a mismatch between a tool
+and its parser a loud, typed error instead of silently wrong data.
 """
 from __future__ import annotations
 
@@ -57,5 +56,12 @@ class VideoSegmentOutput(BaseModel):
     self_contained: float = Field(..., ge=0.0, le=1.0)
     quality_level: int = Field(..., ge=0, le=3)
     quality_text: str
+    confidence: float = Field(..., ge=0.0, le=1.0)
+    details: dict = Field(default_factory=dict)
+
+
+class ShotLookOutput(BaseModel):
+    look: str  # overcast | lush | golden | night | water | people
+    exposure_level: int = Field(..., ge=0, le=2)
     confidence: float = Field(..., ge=0.0, le=1.0)
     details: dict = Field(default_factory=dict)

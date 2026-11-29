@@ -74,10 +74,18 @@ def ensure_thumbs(
         return 0
 
     thumbs_dir = settings.assets_dir / asset_id / "thumbs"
-    thumbs = extract_periodic_frames(
-        source, thumbs_dir, interval_s=settings.thumb_interval_s,
-        width=settings.thumb_width,
-    )
+    def extract(keyframes_only: bool):
+        return extract_periodic_frames(
+            source, thumbs_dir, interval_s=settings.thumb_interval_s,
+            width=settings.thumb_width, keyframes_only=keyframes_only,
+        )
+
+    thumbs = extract(True)  # contact sheets need no exact frame
+    if len(thumbs) < float(asset["duration_s"]) // settings.thumb_interval_s:
+        # Keyframes sparser than the thumb interval (long-GOP footage): decode every frame instead.
+        for _, path in thumbs:
+            path.unlink(missing_ok=True)
+        thumbs = extract(False)
 
     conn.execute("DELETE FROM frames WHERE asset_id = ? AND kind = 'thumb'", (asset_id,))
     conn.executemany(

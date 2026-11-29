@@ -180,7 +180,7 @@ def plan_music_video(
         k = pacing.get(role, 4)
         mood_label = "unmeasured"
         if decisions is not None:
-            # Phase 2 of the music flow: d1-omni listens to the section and
+            # Phase 2 of the music flow: d1 listens to the section and
             # classifies its mood. Slow sections get slower, driving sections
             # get faster; clip preference follows (calm → longer shots).
             # Best-effort: an audio decode or server failure keeps the

@@ -34,6 +34,8 @@ class EDLItem(BaseModel):
     beat_ref: str | None = None           # musical event this cut targets, e.g. "beat 24"
     speed: float = 1.0                    # playback rate (1.0 = untouched footage)
     audio: str = "music"                  # music | clip | duck
+    look: str | None = None               # colour look (render.LOOKS); None = the default grade
+    exposure: int = 1                     # 0 too dark, 1 fine, 2 too bright (nudges the look's brightness)
 
 
 class EDL(BaseModel):
@@ -46,6 +48,8 @@ class EDL(BaseModel):
     created_at: str | None = None
     # v2 — music-driven editing
     music_path: str | None = None
+    music_offset_s: float = 0.0           # song in-point: where in the song playback starts
+    music_start_s: float = 0.0            # timeline position where the song comes in
     mode: str | None = None               # beat | cinematic | hybrid
     # v4 — provenance: EDL compiled from a storyboard
     storyboard_id: str | None = None
@@ -63,6 +67,36 @@ class EDL(BaseModel):
 
     def touch(self) -> None:
         self.created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+MIN_SHOT_S = 2.0      # shorter shots read as a cut that came too early
+LINE_PAD_S = 0.3      # breath after the last word before cutting
+
+
+def settle_ends(conn: sqlite3.Connection, shots: list[tuple[object, int, str]]) -> None:
+    """Push each shot's end later so it never cuts mid-sentence or flashes by.
+
+    ``shots`` are (anything with source_start/source_end, segment id, asset id).
+    Story models pick round tails (start + 4 s) blind to the audio. Ends only
+    move later, never past the shot's segment end, and never into a later shot
+    cut from the same take (that would replay footage).
+    """
+    if not shots:
+        return
+    ids = sorted({seg for _, seg, _ in shots})
+    seg_end = {int(r[0]): float(r[1]) for r in conn.execute(
+        f"SELECT id, end_s FROM segments WHERE id IN ({','.join('?' * len(ids))})", ids)}
+    for shot, seg, asset in shots:
+        cap = min([seg_end.get(seg, shot.source_end)]
+                  + [o.source_start for o, _, a in shots
+                     if o is not shot and a == asset and o.source_start > shot.source_start])
+        end = max(shot.source_end, shot.source_start + MIN_SHOT_S)
+        line = conn.execute(
+            "SELECT MAX(end_s) FROM transcripts WHERE asset_id = ? AND start_s < ? AND end_s > ?",
+            (asset, end, end)).fetchone()[0]
+        if line is not None:
+            end = max(end, float(line) + LINE_PAD_S)
+        shot.source_end = round(max(shot.source_end, min(end, cap)), 3)
 
 
 def save(conn: sqlite3.Connection, edl: EDL) -> None:

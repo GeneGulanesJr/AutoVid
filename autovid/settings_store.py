@@ -37,10 +37,12 @@ SETTING_GROUPS: list[dict] = [
         ],
     },
     {
-        "group": "Decision layer (local d1-omni)",
+        "group": "Decision layer (Liquid d1 API)",
         "fields": [
-            {"key": "AUTOVID_DECISIONMCP_URL", "label": "DecisionMCP URL", "secret": False,
-             "help": "Streamable-HTTP MCP endpoint of your DecisionMCP server."},
+            {"key": "AUTOVID_LIQUID_API_KEY", "label": "Liquid API key", "secret": True,
+             "help": "Key for api.liquid.ai decisions. Empty = heuristics only."},
+            {"key": "AUTOVID_DECISION_MODEL", "label": "Model", "secret": False,
+             "help": "d1 model name, e.g. d1:latest."},
             {"key": "AUTOVID_DECISION_MODE", "label": "Mode", "secret": False,
              "help": "auto = use it, fall back to heuristics; d1 = require it; "
                      "heuristic = never call it."},

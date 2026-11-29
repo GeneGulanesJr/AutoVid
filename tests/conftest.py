@@ -53,7 +53,7 @@ def settings(tmp_path: Path) -> Settings:
     # Hermetic: never read the developer's real .env (a live key here would
     # turn offline tests into real API calls). Tests that need a key set one
     # explicitly via model_copy.
-    return Settings(data_dir=tmp_path / "catalog", _env_file=None, vlm_api_key="")
+    return Settings(data_dir=tmp_path / "catalog", _env_file=None, vlm_api_key="", liquid_api_key="")
 
 
 @pytest.fixture

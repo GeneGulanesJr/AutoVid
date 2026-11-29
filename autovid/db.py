@@ -1,6 +1,6 @@
 """SQLite catalog: assets, frames, scenes, analyses, segments, decisions.
 
-stdlib sqlite3 (WAL) in the style of DecisionMCP's usage store — no ORM.
+stdlib sqlite3 (WAL) — no ORM.
 Schema version tracked via ``PRAGMA user_version``; every derived artifact
 references its source asset so all timestamps stay traceable to originals.
 """

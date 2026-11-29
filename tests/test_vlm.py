@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from autovid.config import Settings
-from autovid.vlm import VLMClient, VLMUnavailable
+from autovid.vlm import VLMClient, VLMUnavailable, _extract_json
 
 GOOD_ANALYSIS = {
     "description": "A person walks through a market.",
@@ -165,3 +165,19 @@ def test_client_errors_are_not_retried_but_server_errors_are(settings):
     with pytest.raises(VLMUnavailable):
         _client(settings, _transport(responder(503))).describe_window(frames=[(0.0, "AAAA")])
     assert calls == [503, 503]                                    # transient: retried
+
+
+def test_ask_json_sends_text_only_questions_to_the_agent_model(monkeypatch):
+    from autovid.config import Settings
+    from autovid.vlm import VLMClient
+    c = VLMClient(Settings(vlm_api_key="k", vlm_model="vision", agent_model="text"))
+    sent = []
+    monkeypatch.setattr(c, "_chat", lambda body, what: sent.append(body["model"]) or '{"ok": 1}')
+    c.ask_json("sys", "plain text")
+    c.ask_json("sys", [{"type": "text", "text": "with images"}])
+    assert sent == ["text", "vision"]
+
+
+def test_extract_json_skips_inline_reasoning() -> None:
+    answer = '<think>keys {title, beats}; pick {s1}</think>\n\n{"title": "Us", "beats": []}'
+    assert _extract_json(answer) == {"title": "Us", "beats": []}

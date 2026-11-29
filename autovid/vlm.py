@@ -72,6 +72,7 @@ def _extract_json(text: str) -> dict[str, Any]:
     if not text:
         raise ValueError("empty answer")
     text = re.sub(r"```(?:json)?", "", text)
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S)  # MiniMax-M3 inlines its reasoning
     start = text.find("{")
     if start == -1:
         raise ValueError("no JSON object in answer")
@@ -180,7 +181,12 @@ class VLMClient:
                     "prompt_tokens": int(usage.get("prompt_tokens") or 0),
                     "completion_tokens": int(usage.get("completion_tokens") or 0),
                 })
-                return payload["choices"][0]["message"]["content"]
+                choice = payload["choices"][0]
+                if not choice["message"].get("content"):
+                    # Reasoning models can spend the whole budget thinking and return no answer.
+                    raise ValueError(f"empty answer (finish_reason={choice.get('finish_reason')}); "
+                                     "raise AUTOVID_VLM_MAX_TOKENS if it is 'length'")
+                return choice["message"]["content"]
             except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as e:
                 last_error = _detail(e)
                 logger.warning("%s attempt %d failed: %s", what, attempt + 1, last_error)
@@ -228,11 +234,13 @@ class VLMClient:
         """Chat call that must answer with one JSON object (one re-ask for a malformed answer).
 
         ``user`` is text, or a list of content parts (text and image_url) for image questions.
+        Text-only questions go to ``agent_model`` when it is set (image questions need the VLM).
         """
         if not self.configured:
             raise VLMUnavailable("no AUTOVID_VLM_API_KEY configured")
+        text_only = isinstance(user, str)
         body: dict[str, Any] = {
-            "model": self.settings.vlm_model,
+            "model": (text_only and self.settings.agent_model) or self.settings.vlm_model,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
             "max_tokens": self.settings.vlm_max_tokens,
         }

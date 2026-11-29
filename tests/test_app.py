@@ -78,7 +78,7 @@ def test_setup_checks_report(settings: Settings, client: TestClient) -> None:
     checks = {c["name"]: c for c in client.get("/api/setup").json()["checks"]}
     assert checks["ffmpeg"]["ok"] is True           # vendored build found
     assert checks["VLM key"]["ok"] is False         # hermetic settings: no key
-    assert "DecisionMCP" in checks
+    assert checks["Liquid d1 key"]["ok"] is False   # no key → heuristics, not a blocker
 
 
 def test_settings_roundtrip_updates_env(tmp_path: Path, monkeypatch) -> None:
@@ -163,13 +163,6 @@ def test_launcher_runs_the_real_entry_point(tmp_path: Path) -> None:
     # just pin the working directory and run the real entry point.
     assert "-m autovid.app_main" in text and "pythonw" in text.lower()
     assert "cd /d" in text
-
-
-def test_decisionmcp_autostart_skips_remote_and_heuristic() -> None:
-    from autovid.app import _start_decisionmcp
-
-    assert _start_decisionmcp(Settings(decisionmcp_url="http://example.com:8765/mcp")) is None
-    assert _start_decisionmcp(Settings(decision_mode="heuristic")) is None
 
 
 def test_cli_prints_arrows_on_cp1252_console() -> None:

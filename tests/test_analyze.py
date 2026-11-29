@@ -195,3 +195,8 @@ def test_short_clips_get_fine_windows_by_default(settings: Settings, sampled, mo
     monkeypatch.setattr(vlm, "describe_window", lambda **kw: _analysis())
     result = analyze_asset(conn, settings, asset_id, vlm=vlm, decisions=decisions)
     assert result.windows == 2             # 8 s fine windows: [0,8) and the 1 s remainder, not one 60 s window
+
+
+def test_build_windows_folds_a_tiny_remainder_into_the_last_window() -> None:
+    # 96.013 s at 16 s windows used to end with (96.0, 96.013): no frame exists there.
+    assert build_windows(96.013, coarse_window_s=16.0)[-1] == (80.0, 96.013)

@@ -1,7 +1,7 @@
 """AutoVid settings.
 
 Every field maps to an ``AUTOVID_*`` environment variable (or the ``.env``
-file in the repo root), mirroring DecisionMCP's pydantic-settings config.
+file in the repo root).
 The ``.env`` path is absolute so the desktop launcher works from any
 working directory.
 """
@@ -28,11 +28,15 @@ class Settings(BaseSettings):
     # ffmpeg_io layer reads the raw AUTOVID_FFMPEG_DIR environment variable
     # (get_settings re-exports it below, so a .env-only value works too).
     ffmpeg_dir: Path | None = None
+    # Render colour grade: "basic" (subtle contrast/saturation/warmth) or "off" (stream copy, faster).
+    grade: str = "basic"
 
-    # Decision layer (DecisionMCP, streamable HTTP MCP).
-    decisionmcp_url: str = "http://127.0.0.1:8765/mcp"
-    # auto = call DecisionMCP, fall back to heuristics when unreachable;
-    # d1 = require the server; heuristic = never call it.
+    # Decision layer: Liquid's hosted d1 decisions API.
+    liquid_api_key: str = ""
+    liquid_base_url: str = "https://api.liquid.ai/decisions/v1"
+    decision_model: str = "d1:latest"
+    # auto = call d1, fall back to heuristics when it fails or no key is set;
+    # d1 = require it; heuristic = never call it.
     decision_mode: str = "auto"
 
     # Primary video-understanding VLM (OpenAI-compatible chat API).
@@ -45,7 +49,7 @@ class Settings(BaseSettings):
     # JSON answer, so the budget must cover both or the answer truncates.
     vlm_max_tokens: int = 4096
 
-    # Speech-to-text (faster-whisper, local CPU). d1-omni only classifies audio, it can't transcribe.
+    # Speech-to-text (faster-whisper, local CPU). d1 only classifies audio, it can't transcribe.
     # `small` garbles Tagalog/Taglish; full large-v3 beats large-v3-turbo on it (turbo is the faster fallback).
     whisper_model: str = "large-v3"
     # whispercpp = whisper.cpp + Vulkan (AMD/Intel/NVIDIA GPUs); faster-whisper = CPU or NVIDIA CUDA only;

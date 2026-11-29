@@ -468,9 +468,12 @@ def _build(
 
 def write_script(
     conn: sqlite3.Connection, vlm: VLMClient, *, objective: str, name: str = "script-cut",
-    fingerprint: Fingerprint = _fingerprint,
+    fingerprint: Fingerprint = _fingerprint, music: Path | None = None,
 ) -> tuple[EDL, str]:
-    """Ask the LLM for the story, turn it into an EDL; returns (EDL, title)."""
+    """Ask the LLM for the story, turn it into an EDL; returns (EDL, title).
+
+    With ``music`` the song plays under the cut: lowered under speech, alone over food shots, whose
+    ends are trimmed onto its beats."""
     footage, lines, shots = _source_prompt(conn)
     if not lines:
         raise AutoVidError("no transcripts in the catalog — run `transcribe` first")
@@ -505,7 +508,26 @@ def write_script(
                     len(_story_problems(spine, retry, lines, shots)) <= len(_story_problems(spine, script, lines, shots)):
                 script, items = retry, items2                 # only accept an improvement that keeps the plan
 
-    board = EDL(name=name, objective=objective, style="script", items=items, story=spine.model_dump())
+    edl_mod.settle_ends(conn, [(i, i.clip_id, i.asset_id) for i in items])
+    offset = 0.0
+    if music is not None:
+        from .music import analyze_music, fit_to_song, lyric_matches
+        from .transcribe import transcribe_file
+
+        for i in items:
+            i.audio = "music" if "[food]" in i.note else "duck"
+        food = lambda i: i.audio == "music"  # noqa: E731
+        try:
+            lyrics = transcribe_file(vlm.settings, Path(music))[0]
+        except Exception as e:  # noqa: BLE001 — an instrumental or a missing whisper still gets a beat cut
+            logger.warning("could not read the song's lyrics (%s)", e)
+            lyrics = []
+        matches = lyric_matches(vlm, lyrics, items, flexible=food)
+        offset = fit_to_song(items, analyze_music(music), lyrics, matches, flexible=food,
+                             min_len=edl_mod.MIN_SHOT_S)
+        logger.info("%d lyric lines, %d matched to shots; song starts at %.1fs", len(lyrics), len(matches), offset)
+    board = EDL(name=name, objective=objective, style="script", items=items, story=spine.model_dump(),
+                music_path=str(music) if music is not None else None, music_offset_s=offset)
     board.target_duration_s = round(board.duration_s, 1)  # no target: record what the story came to
     edl_mod.save(conn, board)
     return board, script.title

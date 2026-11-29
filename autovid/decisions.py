@@ -1,35 +1,27 @@
-"""Decision-layer client: DecisionMCP over MCP streamable HTTP.
+"""Decision-layer client: Liquid's hosted d1 decisions API (see ``d1.py``).
 
 Every analyzer decision (sampling policy, boundary verification, segment
-acceptance) goes through here. Two modes:
+acceptance, music review) goes through here. Three modes:
 
-- ``auto`` (default): call the DecisionMCP server; if it is unreachable, fall
-  back to documented heuristics so the pipeline keeps running.
-- ``d1``: the server is required; unreachability raises.
-- ``heuristic``: never call the server.
+- ``auto`` (default): call d1; if it fails (or no API key is set), fall back
+  to documented heuristics so the pipeline keeps running.
+- ``d1``: d1 is required; a failure raises.
+- ``heuristic``: never call it.
 
 Every decision — heuristic or model — is logged to the ``decisions`` table
 with the action, confidence, engine and elapsed time, so decision-guided
 processing stays measurable against the fixed-interval baseline.
-
-Note: ``DecisionClient`` is sync (the pipeline is sync); MCP calls run on a
-private background event loop over ONE cached streamable-HTTP session, so the
-connect+initialize handshake is paid once per client instead of once per call
-(≈100+ calls per hour of footage). Any transport failure drops the cached
-session, so the next call reconnects — server restarts between calls are
-survived exactly as before.
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import sqlite3
-import threading
 import time
 from dataclasses import dataclass
 from typing import Any
 
+import httpx
 from pydantic import BaseModel, Field
 
 from .config import Settings
@@ -38,14 +30,14 @@ logger = logging.getLogger(__name__)
 
 
 class DecisionUnavailable(RuntimeError):
-    """The DecisionMCP server could not be reached or the call failed."""
+    """The d1 API could not be reached or the call failed."""
 
 
 class DecisionProtocolError(RuntimeError):
-    """The server answered, but not in the expected shape.
+    """A tool's output does not match its ``_tool_shapes`` model.
 
-    This is a code/protocol drift between DecisionMCP and AutoVid, not an
-    outage — it propagates instead of triggering the heuristic fallback.
+    This is a code bug, not an outage — it propagates instead of triggering
+    the heuristic fallback.
     """
 
 
@@ -119,6 +111,15 @@ class MoodVerdict:
 
 
 @dataclass(frozen=True)
+class LookVerdict:
+    look: str  # overcast | lush | golden | night | water | people
+    exposure_level: int  # 0 too dark, 1 fine, 2 too bright
+    confidence: float
+    engine: str
+    elapsed_ms: float
+
+
+@dataclass(frozen=True)
 class SegmentVerdict:
     verdict: str  # accept | needs_evidence | reject | flag_review
     is_highlight: float
@@ -135,30 +136,19 @@ class SegmentVerdict:
 
 
 class DecisionClient:
-    """Typed wrapper around the three DecisionMCP video tools + fallbacks."""
+    """Typed wrapper around the d1 decision tools + fallbacks."""
 
     def __init__(self, settings: Settings, conn: sqlite3.Connection | None = None) -> None:
         self.settings = settings
         self.conn = conn
         self.mode = settings.decision_mode
-        self._loop: asyncio.AbstractEventLoop | None = None
-        self._loop_lock = threading.Lock()
-        self._session: Any = None  # mcp ClientSession (lazy import keeps startup light)
-        self._session_stack: Any = None  # AsyncExitStack owning the session's contexts
-        self._session_lock: asyncio.Lock | None = None
+        self._http: httpx.Client | None = None  # one pooled connection for the client's lifetime
 
     def close(self) -> None:
-        """Release the cached MCP session and the background loop (idempotent)."""
-        with self._loop_lock:
-            loop, self._loop = self._loop, None
-        if loop is None or loop.is_closed():
-            return
-        if loop.is_running():
-            try:
-                asyncio.run_coroutine_threadsafe(self._reset_session(), loop).result(timeout=10)
-            except Exception:  # noqa: BLE001 — best-effort teardown
-                logger.debug("session teardown failed", exc_info=True)
-        loop.call_soon_threadsafe(loop.stop)
+        """Release the pooled HTTP connection (idempotent)."""
+        if self._http is not None:
+            self._http.close()
+            self._http = None
 
     # -- public API ----------------------------------------------------------
 
@@ -290,7 +280,7 @@ class DecisionClient:
     ) -> MoodVerdict:
         """Phase 2 of music-driven editing — classify a section by listening.
 
-        The audio-capable engine (d1-omni) hears the section audio; precise
+        d1 hears the section audio; precise
         timing stays in librosa. Fallback (no server / no audio engine):
         ``fallback_mood`` — the caller's energy-derived guess.
         """
@@ -315,6 +305,26 @@ class DecisionClient:
         self._log(None, "decision_music_mood", out.mood,
                   {"fallback_mood": fallback_mood}, out.confidence, "heuristic",
                   out.elapsed_ms)
+        return out
+
+    def decide_look(self, asset_id: str, context: str, frame: str) -> LookVerdict:
+        """Colour look for one shot from its middle frame. Fallback: the all-round "overcast" look."""
+        started = time.perf_counter()
+        if self.mode != "heuristic":
+            try:
+                raw = self._call_tool("decision_shot_look", {"context": context, "frame": frame})
+                out = self._look_from_tool(raw)
+                self._log(asset_id, "decision_shot_look", out.look, raw, out.confidence, out.engine,
+                          out.elapsed_ms)
+                return out
+            except DecisionUnavailable as e:
+                if self.mode == "d1":
+                    raise
+                logger.warning("Decision server unavailable, default look: %s", e)
+        out = LookVerdict(look="overcast", exposure_level=1, confidence=0.0, engine="heuristic",
+                          elapsed_ms=(time.perf_counter() - started) * 1000)
+        self._log(asset_id, "decision_shot_look", out.look, {"reason": "fallback"}, out.confidence,
+                  "heuristic", out.elapsed_ms)
         return out
 
     def decide_segment(
@@ -353,77 +363,16 @@ class DecisionClient:
 
     # -- transport -----------------------------------------------------------
 
-    def _ensure_loop(self) -> asyncio.AbstractEventLoop:
-        """Private background loop, so sessions outlive individual sync calls."""
-        with self._loop_lock:
-            if self._loop is None or self._loop.is_closed():
-                self._loop = asyncio.new_event_loop()
-                threading.Thread(
-                    target=self._loop.run_forever, daemon=True, name="decisionmcp-client"
-                ).start()
-            return self._loop
-
     def _call_tool(self, name: str, arguments: dict[str, Any]) -> dict:
-        """One MCP call over the cached session; reconnects after any failure."""
+        """Run one decision tool against the hosted d1 API; any failure is "unavailable"."""
+        from . import d1
+
+        if self._http is None:
+            self._http = httpx.Client()
         try:
-            future = asyncio.run_coroutine_threadsafe(
-                self._call_tool_async(name, arguments), self._ensure_loop()
-            )
-            return future.result()
-        except DecisionUnavailable:
-            raise
-        except Exception as e:  # noqa: BLE001 — any transport failure is "unavailable"
+            return d1.TOOLS[name](self.settings, **arguments, client=self._http)
+        except d1.D1Error as e:
             raise DecisionUnavailable(f"{name}: {e}") from e
-
-    async def _get_session(self) -> Any:
-        from contextlib import AsyncExitStack
-
-        from mcp import ClientSession
-        from mcp.client.streamable_http import streamablehttp_client
-
-        if self._session_lock is None:
-            self._session_lock = asyncio.Lock()
-        async with self._session_lock:
-            if self._session is not None:
-                return self._session
-            stack = AsyncExitStack()
-            try:
-                read, write, _ = await stack.enter_async_context(
-                    streamablehttp_client(self.settings.decisionmcp_url)
-                )
-                session = await stack.enter_async_context(ClientSession(read, write))
-                await asyncio.wait_for(session.initialize(), timeout=10.0)
-            except BaseException:
-                await stack.aclose()
-                raise
-            self._session_stack = stack
-            self._session = session
-            return session
-
-    async def _reset_session(self) -> None:
-        stack, self._session_stack, self._session = self._session_stack, None, None
-        self._session_lock = None  # a Lock binds to its loop; never reuse one
-        if stack is not None:
-            try:
-                await stack.aclose()
-            except Exception:  # noqa: BLE001 — closing must never mask the real error
-                logger.debug("MCP session close failed", exc_info=True)
-
-    async def _call_tool_async(self, name: str, arguments: dict[str, Any]) -> dict:
-        try:
-            session = await self._get_session()
-            result = await asyncio.wait_for(
-                session.call_tool(name, arguments=arguments), timeout=60.0
-            )
-        except Exception:  # noqa: BLE001 — broken/hung session → fresh one next call
-            await self._reset_session()
-            raise
-        if getattr(result, "isError", False):
-            text = result.content[0].text if result.content else "unknown error"
-            raise DecisionUnavailable(f"{name} error: {text}")
-        if not result.content:
-            raise DecisionUnavailable(f"{name} returned no content")
-        return json.loads(result.content[0].text)
 
     # -- tool output → results ------------------------------------------------
 
@@ -434,7 +383,7 @@ class DecisionClient:
             details = raw.get("details")
             if isinstance(details, dict):
                 model = details.get("model")
-        return str(model) if model else "decisionmcp"
+        return str(model) if model else "d1"
 
     def _region_from_tool(self, raw: dict) -> RegionAction:
         from pydantic import ValidationError
@@ -525,6 +474,18 @@ class DecisionClient:
             engine=self._engine_of(raw),
             elapsed_ms=0.0,
         )
+
+    def _look_from_tool(self, raw: dict) -> LookVerdict:
+        from pydantic import ValidationError
+
+        from ._tool_shapes import ShotLookOutput
+
+        try:
+            out = ShotLookOutput.model_validate(raw)
+        except ValidationError as e:
+            raise DecisionProtocolError(f"unexpected look output: {e}") from e
+        return LookVerdict(look=out.look, exposure_level=out.exposure_level, confidence=out.confidence,
+                           engine=self._engine_of(raw), elapsed_ms=0.0)
 
     def _segment_from_tool(self, raw: dict) -> SegmentVerdict:
         from pydantic import ValidationError

@@ -12,6 +12,7 @@ placing emphasis; not a substitute for a dedicated downbeat tracker.
 """
 from __future__ import annotations
 
+import logging
 import subprocess
 import tempfile
 from dataclasses import dataclass, field
@@ -21,6 +22,8 @@ import numpy as np
 
 from .errors import AutoVidError
 from .ffmpeg_io.bins import ffmpeg_path
+
+logger = logging.getLogger(__name__)
 
 SR = 22050
 ENERGY_SECTION_MIN_S = 8.0   # shorter energy sections carry no editing value
@@ -241,3 +244,153 @@ def analyze_music(path: str | Path) -> MusicAnalysis:
         analyzer=f"librosa {_lib.__version__}",
         waveform=y,
     )
+
+
+def snap_cuts(items: list, beats: list[float], *, flexible, min_len: float = 2.0) -> int:
+    """Trim each ``flexible(item)`` item's end back to the last beat before it, so the cut after it
+    lands on the beat. Other items (speech) keep their length; the timeline is the items back to back.
+    Only trims, so no shot grows into footage another shot uses. Returns how many cuts moved."""
+    import bisect
+
+    t, moved = 0.0, 0
+    for item in items:
+        end = t + item.source_end - item.source_start
+        k = bisect.bisect_right(beats, end + 1e-6) - 1
+        if flexible(item) and k >= 0 and beats[k] - t >= min_len:
+            item.source_end = round(item.source_start + beats[k] - t, 3)
+            item.beat_ref = f"beat {k + 1}"
+            moved += 1
+        t += item.source_end - item.source_start
+    return moved
+
+
+_LYRIC_SYSTEM = """You match song lyrics to the shots of a food vlog. You get numbered lyric lines \
+and numbered shots. Return JSON {"matches": [{"lyric": <lyric number>, "shot": <shot number>}]} with \
+only the pairs whose words clearly fit what the shot shows (a dish, an ingredient, an action, a mood). \
+Leave weak fits out; an empty list is fine."""
+
+
+def lyric_matches(vlm, lyrics: list[tuple[float, float, str]], items: list, *, flexible) -> list[tuple[int, int]]:
+    """(lyric index, item index) pairs the LLM says fit; only ``flexible`` items are offered.
+    A failed or malformed reply means no matches, never a failed cut."""
+    shots = [k for k, i in enumerate(items) if flexible(i)]
+    if not lyrics or not shots:
+        return []
+    prompt = ("Lyrics:\n" + "\n".join(f"{n}. {text}" for n, (_, _, text) in enumerate(lyrics, 1))
+              + "\n\nShots:\n" + "\n".join(f"{n}. {items[k].note}" for n, k in enumerate(shots, 1)))
+    try:
+        reply = vlm.ask_json(_LYRIC_SYSTEM, prompt)
+    except Exception as e:  # noqa: BLE001 — lyrics are a bonus
+        logger.warning("lyric matching failed (%s) — song placed by beats only", e)
+        return []
+    pairs = []
+    for m in (reply.get("matches") or []) if isinstance(reply, dict) else []:
+        try:
+            lyric, shot = int(m["lyric"]) - 1, int(m["shot"]) - 1
+        except (KeyError, TypeError, ValueError):
+            continue
+        if 0 <= lyric < len(lyrics) and 0 <= shot < len(shots):
+            pairs.append((lyric, shots[shot]))
+    return pairs
+
+
+def fit_to_song(items: list, song: MusicAnalysis, lyrics: list[tuple[float, float, str]],
+                matches: list[tuple[int, int]], *, flexible, min_len: float = 2.0) -> float:
+    """Pick where in the song the cut starts (a bar line, with the song covering the whole cut), snap the
+    flexible cuts to that start's beats, and return the start. The start that puts the most matched lyric
+    seconds over their shots wins; the earliest wins ties, so no matches means the song's first bar."""
+    cut_s = sum(i.source_end - i.source_start for i in items)
+    starts = [0.0] + [d for d in song.downbeats if 0 < d <= song.duration_s - cut_s]
+    best: tuple[float, float, list] | None = None
+    for off in starts:
+        trial = [i.model_copy() for i in items]
+        snap_cuts(trial, [b - off for b in song.beats if b >= off], flexible=flexible, min_len=min_len)
+        spans, t = [], 0.0
+        for i in trial:
+            spans.append((t, t + i.source_end - i.source_start))
+            t = spans[-1][1]
+        score = sum(max(0.0, min(lyrics[l][1] - off, spans[s][1]) - max(lyrics[l][0] - off, spans[s][0]))
+                    for l, s in matches)
+        if best is None or score > best[0] + 1e-6:
+            best = (score, off, trial)
+    _, off, trial = best
+    for item, fitted in zip(items, trial):
+        item.source_end, item.beat_ref = fitted.source_end, fitted.beat_ref
+    return off
+
+
+def spoken_items(conn, items: list) -> list[bool]:
+    """Per item: does someone talk in it (a transcript line overlaps its range by at least 0.5 s)?"""
+    return [conn.execute(
+        "SELECT 1 FROM transcripts WHERE asset_id = ? AND MIN(end_s, ?) - MAX(start_s, ?) >= 0.5 LIMIT 1",
+        (i.asset_id, i.source_end, i.source_start)).fetchone() is not None for i in items]
+
+
+_HERO_SYSTEM = """You pick where a song's climax should land in a travel vlog: the biggest reveal of the \
+place, a wide or aerial shot that shows the whole world they are in. You get numbered shots with their \
+position in the vlog. Return JSON {"shots": [<shot number>, ...]}, best first, at most 3, each from a \
+different part of the vlog."""
+
+
+def pick_heroes(vlm, items: list, spoken: list[bool], n: int = 2) -> list[int]:
+    """Item indices of the best "show the world" shots for the song's peak (the LLM picks; no-speech shots only)."""
+    t, lines, cands = 0.0, [], []
+    for k, i in enumerate(items):
+        if not spoken[k]:
+            cands.append(k)
+            lines.append(f"{len(cands)}. at {int(t // 60)}:{int(t % 60):02d} — {i.note}")
+        t += i.source_end - i.source_start
+    if not cands:
+        raise AutoVidError("every shot has speech — pick the peak shot with --at")
+    try:
+        reply = vlm.ask_json(_HERO_SYSTEM, "\n".join(lines))
+        picks = [cands[int(s) - 1] for s in reply.get("shots", []) if 1 <= int(s) <= len(cands)]
+    except Exception as e:  # noqa: BLE001
+        raise AutoVidError(f"could not pick the peak shot ({e}) — name it with --at") from e
+    picks = list(dict.fromkeys(picks))[:n]
+    if not picks:
+        raise AutoVidError("the model picked no peak shot — name it with --at")
+    return picks
+
+
+MIN_BUILD_S = 20.0   # the song plays at least this long before its peak
+
+
+def place_song(items: list, spoken: list[bool], song: MusicAnalysis, *, peak_s: float, hero: int,
+               min_len: float = 2.0) -> tuple[float, float]:
+    """Lay ``song`` over a cut so its peak (``peak_s``, snapped to the nearest beat) lands on the start of
+    ``items[hero]``. The song comes in on an earlier no-speech shot (as early as the song allows, at least
+    ``MIN_BUILD_S`` before the peak); from the peak on, no-speech shots are trimmed onto its beats. Items get
+    their audio mode: inside the song, speech ``duck`` and the rest ``music``; outside it ``clip``.
+    Cuts before the peak shot never move, so the alignment holds. Returns (timeline start, song in-point)."""
+    peak = min(song.beats, key=lambda b: abs(b - peak_s)) if song.beats else peak_s
+
+    def starts() -> list[float]:
+        out, t = [], 0.0
+        for i in items:
+            out.append(t)
+            t += i.source_end - i.source_start
+        return out + [t]
+
+    st = starts()
+    t_hero = st[hero]
+    earliest = t_hero - peak                     # entering earlier would need song time < 0
+    entries = [k for k in range(hero) if st[k] >= earliest - 1e-6 and t_hero - st[k] >= MIN_BUILD_S]
+    quiet = [k for k in entries if not spoken[k]]
+    entry = st[(quiet or entries)[0]] if (quiet or entries) else max(0.0, earliest)
+    in_point = peak - (t_hero - entry)
+    song_end = entry + song.duration_s - in_point
+
+    last = hero                                   # shots from the peak that end inside the song follow its beats
+    while last + 1 < len(items) and st[last + 1] + (items[last + 1].source_end - items[last + 1].source_start) <= song_end:
+        last += 1
+    quiet_ids = {id(i) for i, s in zip(items, spoken) if not s}
+    snap_cuts(items[hero:last + 1], [b - peak for b in song.beats if b >= peak],
+              flexible=lambda i: id(i) in quiet_ids, min_len=min_len)
+
+    st = starts()
+    for k, i in enumerate(items):
+        inside = st[k] >= entry - 1e-6 and st[k + 1] <= song_end + 1e-6
+        overlaps = st[k] < song_end and st[k + 1] > entry
+        i.audio = ("duck" if spoken[k] else "music") if inside else ("duck" if overlaps else "clip")
+    return round(entry, 3), round(in_point, 3)

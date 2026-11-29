@@ -1,6 +1,6 @@
 """Minimal web review UI: catalog, review queue, EDL editor, render.
 
-Binds to localhost only; no auth (like DecisionMCP's server — local tooling).
+Binds to localhost only; no auth (local tooling).
 A middleware rejects any request whose ``Host`` header is not localhost, so a
 browser tab cannot reach the API via DNS rebinding. The UI is a single static
 page + JSON API; EDL edits are full-list replaces (reorder/remove/trim happen
@@ -640,8 +640,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/setup")
     def setup_checks() -> dict:
         s = current_settings()
-        import httpx
-
         from .ffmpeg_io.bins import ffmpeg_path
 
         checks: list[dict] = []
@@ -651,16 +649,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except Exception as e:  # noqa: BLE001
             checks.append({"name": "ffmpeg", "ok": False, "detail": str(e)[:160]})
 
-        base = s.decisionmcp_url.rsplit("/mcp", 1)[0]
-        try:
-            r = httpx.get(f"{base}/health", timeout=2.0)
-            body = r.json()
-            checks.append({"name": "DecisionMCP", "ok": r.status_code == 200,
-                           "detail": f"{body.get('tools', '?')} tools"})
-        except Exception as e:  # noqa: BLE001
-            checks.append({"name": "DecisionMCP", "ok": False,
-                           "detail": f"unreachable ({s.decisionmcp_url}) — heuristic "
-                                     "fallbacks stay active"})
+        checks.append({"name": "Liquid d1 key", "ok": bool(s.liquid_api_key),
+                       "detail": f"configured ({s.decision_model})" if s.liquid_api_key else
+                                 "not set — heuristic decisions stay active"})
 
         checks.append({"name": "VLM key", "ok": bool(s.vlm_api_key),
                        "detail": "configured" if s.vlm_api_key else
@@ -669,7 +660,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         checks.append({"name": "Catalog", "ok": s.db_path.exists(),
                        "detail": str(s.db_path)})
         return {"checks": checks,
-                "ok": all(c["ok"] for c in checks if c["name"] != "DecisionMCP")}
+                "ok": all(c["ok"] for c in checks if c["name"] != "Liquid d1 key")}
 
     # -- background pipeline jobs ----------------------------------------------
 

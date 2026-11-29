@@ -20,8 +20,6 @@ dependencies = [
     "numpy>=1.26",
     "fastapi>=0.110",
     "uvicorn>=0.29",
-    # Match DecisionMCP's server SDK generation (its client API differs in 2.x).
-    "mcp>=1.9,<2",
     # Music-driven editing: beat/tempo/energy analysis. <1: 1.0 (2026-08) is
     # untested here — lift the ceiling deliberately after verifying.
     "librosa>=0.10,<1",

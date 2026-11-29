@@ -72,8 +72,8 @@ class AgentUnavailable(AutoVidError):
     """The agent could not produce a catalog-valid storyboard."""
 
 
-def build_digest(conn: sqlite3.Connection, *, limit: int = 60) -> dict:
-    """Compact, score-ranked digest of storyboard-eligible segments."""
+def build_digest(conn: sqlite3.Connection, *, limit: int = 150) -> dict:
+    """Compact digest of the top-scoring storyboard-eligible segments, listed in filming order."""
     from .storyboard import load_candidates
 
     candidates = load_candidates(conn)
@@ -83,9 +83,13 @@ def build_digest(conn: sqlite3.Connection, *, limit: int = 60) -> dict:
     by_id = {c.segment_id: c for c in ranked}
     placeholders = ",".join("?" * len(by_id))
     desc_rows = conn.execute(
-        f"SELECT id, description, tags_json FROM segments WHERE id IN ({placeholders})",
+        f"SELECT s.id, s.description, s.tags_json, a.original_name FROM segments s "
+        f"JOIN assets a ON a.id = s.asset_id WHERE s.id IN ({placeholders})",
         list(by_id),
     ).fetchall()
+    clip = {int(r["id"]): r["original_name"] for r in desc_rows}
+    # Camera file names (DJI_<YYYYMMDDhhmmss>_…) sort in capture order: the story needs the timeline.
+    ranked.sort(key=lambda c: (clip.get(c.segment_id, ""), c.start_s))
     descriptions = {
         int(r["id"]): (r["description"] or "",
                        json.loads(r["tags_json"] or "[]") if _is_json(r["tags_json"]) else [])
@@ -96,6 +100,7 @@ def build_digest(conn: sqlite3.Connection, *, limit: int = 60) -> dict:
         description, tags = descriptions.get(c.segment_id, ("", []))
         segments.append({
             "id": c.segment_id,
+            "clip": clip.get(c.segment_id, ""),
             "start": round(c.start_s, 2),
             "end": round(c.end_s, 2),
             "duration": round(c.duration_s, 2),
@@ -105,10 +110,11 @@ def build_digest(conn: sqlite3.Connection, *, limit: int = 60) -> dict:
         })
     return {
         "segments": segments,
-        "note": (f"{len(candidates)} eligible segments total, showing the top {len(segments)} by "
-                 "score. 'start'/'end' are the segment's source span in seconds.") if
-                len(segments) < len(candidates) else
-                "All eligible segments shown. 'start'/'end' are the segment's source span.",
+        "note": ((f"{len(candidates)} eligible segments total, showing the top {len(segments)} by "
+                  "score. ") if len(segments) < len(candidates) else "All eligible segments shown. ")
+                + "Segments are listed in filming order ('clip' is the camera file name; for DJI_"
+                  "<YYYYMMDDhhmmss> names that is the capture date and time). 'start'/'end' are the "
+                  "segment's source span in seconds.",
     }
 
 

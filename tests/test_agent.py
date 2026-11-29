@@ -11,6 +11,7 @@ from autovid import storyboard_doc as doc_mod
 from autovid.agent import (
     AgentUnavailable,
     StoryboardAgent,
+    build_digest,
     generate_with_fallback,
     merge_locked,
     validate_document,
@@ -86,6 +87,14 @@ class FakeClient:
         if not self.answers:
             raise AssertionError("FakeClient ran out of canned answers")
         return self.answers.pop(0)
+
+
+def test_digest_lists_segments_in_filming_order(conn) -> None:
+    seed_asset(conn, "a0", duration=30.0)                 # a0.mp4 sorts before a1.mp4
+    seed_segment(conn, "a0", 3, start=5.0, end=9.0, highlight=0.1)   # lowest score, filmed first
+    digest = build_digest(conn)
+    assert [s["id"] for s in digest["segments"]] == [3, 1, 2]
+    assert digest["segments"][0]["clip"] == "a0.mp4"
 
 
 def test_validate_document_catches_hallucinations(conn, settings: Settings) -> None:

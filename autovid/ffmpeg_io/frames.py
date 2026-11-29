@@ -58,6 +58,7 @@ def extract_periodic_frames(
     prefix: str = "ts",
     start_s: float | None = None,
     end_s: float | None = None,
+    keyframes_only: bool = False,
 ) -> list[tuple[float, Path]]:
     """Extract one frame every ``interval_s``; returns ``[(ts, path)]``.
 
@@ -79,6 +80,8 @@ def extract_periodic_frames(
         stderr = _run([
             ffmpeg_path(), "-nostdin", "-y", "-v", "info",
             *seek, *hwaccel_args(),
+            # ~8x faster: only keyframes are decoded, so frames snap to the nearest keyframe.
+            *(["-skip_frame", "nokey"] if keyframes_only else []),
             "-i", str(source),
             "-vf", vf,
             "-fps_mode", "vfr",

@@ -8,7 +8,7 @@ Two backends, same output:
 
 ``auto`` picks whisper.cpp when its executable is present. Both drop silence
 (VAD) and Whisper's usual junk, which otherwise shows up as hallucinated text.
-d1-omni cannot do this: it only classifies audio into fixed labels
+d1 cannot do this: it only classifies audio into fixed labels
 (see ``decide_music_mood``).
 """
 from __future__ import annotations
@@ -99,6 +99,13 @@ def _run_whispercpp(settings: Settings, source: Path) -> tuple[list[Utterance], 
     return rows, data.get("result", {}).get("language")
 
 
+def transcribe_file(settings: Settings, source: Path, *, model=None) -> tuple[list[Utterance], str]:
+    """Timestamped utterances (and language) of any audio/video file, on the configured backend."""
+    if backend(settings) == "whispercpp":
+        return _run_whispercpp(settings, source)
+    return _run_faster_whisper(model or load_model(settings), source)
+
+
 def transcribe_asset(conn: sqlite3.Connection, settings: Settings, asset_id: str, *, model=None) -> int:
     """Transcribe one asset (replacing any earlier transcript); returns the utterance count."""
     asset = get_asset(conn, asset_id)
@@ -110,10 +117,7 @@ def transcribe_asset(conn: sqlite3.Connection, settings: Settings, asset_id: str
 
     db.job_start(conn, asset_id, "transcribe")
     try:
-        if backend(settings) == "whispercpp":
-            utterances, language = _run_whispercpp(settings, source)
-        else:
-            utterances, language = _run_faster_whisper(model or load_model(settings), source)
+        utterances, language = transcribe_file(settings, source, model=model)
         conn.execute("DELETE FROM transcripts WHERE asset_id = ?", (asset_id,))
         conn.executemany(
             "INSERT INTO transcripts (asset_id, start_s, end_s, text, language) VALUES (?,?,?,?,?)",

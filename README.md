@@ -10,8 +10,8 @@ Pipeline (each stage is resumable and logged; originals are never modified):
    metadata, generate contact-sheet thumbnails.
 2. **sample** — ffmpeg scene-change detection + fixed-interval grid frames
    with motion metrics.
-3. **analyze** — per-window decisions from the local decision layer
-   (DecisionMCP / d1-omni) drive adaptive frame extraction; a cloud VLM
+3. **analyze** — per-window decisions from the decision layer
+   (Liquid's hosted d1 API) drive adaptive frame extraction; a cloud VLM
    describes each window into a structured temporal map.
 4. **cut** — D1-verified scene boundaries, candidate segments accepted by the
    decision layer, clips extracted with full source provenance.
@@ -30,7 +30,7 @@ Non-technical entry point — one command, one window:
 ```
 
 The window has every step: **Setup** (first-run checks for ffmpeg /
-DecisionMCP / VLM key, and a settings page that writes your `.env` — paste
+Liquid d1 key / VLM key, and a settings page that writes your `.env` — paste
 your API key there, values are masked after saving), **Pipeline** (pick a
 footage folder, run sample → analyze → cut → organize with live progress),
 **Catalog** (searchable segments), **Review** (approve/reject flagged
@@ -75,12 +75,13 @@ Then turn the catalog into cuts:
 ffmpeg/ffprobe are resolved from `AUTOVID_FFMPEG_DIR`, then `PATH`, then the
 vendored static build in `.tools/ffmpeg*/bin`.
 
-The decision layer is [DecisionMCP](../DecisionMCP) (`DECISIONMCP_URL`,
-default `http://127.0.0.1:8765/mcp`): d1-omni answers bounded questions
-(sampling policy, boundary verification, clip acceptance) in one forward pass
-per call, while the cloud VLM does the expensive descriptive work. With
+The decision layer is Liquid's hosted d1 decisions API (`AUTOVID_LIQUID_API_KEY`,
+`AUTOVID_DECISION_MODEL`, default `d1:latest`; tools in `autovid/d1.py`): d1
+answers bounded questions (sampling policy, boundary verification, clip
+acceptance, music mood and pacing) from text, frames or audio in one call,
+while the cloud VLM does the expensive descriptive work. With
 `AUTOVID_DECISION_MODE=auto` the pipeline keeps running on documented
-heuristics when the server is down; every decision is logged to the
+heuristics when d1 fails or no key is set; every decision is logged to the
 `decisions` table either way, so decision-guided processing stays measurable
 against the fixed-interval baseline.
 
@@ -110,10 +111,8 @@ mixed resolutions; `✓ Validate` in the EDL tab lists them item by item).
 
 ## Web API
 
-`autovid serve` (the same FastAPI app the app window runs; the window also
-auto-starts DecisionMCP) exposes the UI and a JSON API on
-`127.0.0.1:8766` — localhost only, no auth (local tooling, like
-DecisionMCP's server). Catalog reads and edits are plain REST:
+`autovid serve` (the same FastAPI app the app window runs) exposes the UI and a JSON API on
+`127.0.0.1:8766` — localhost only, no auth (local tooling). Catalog reads and edits are plain REST:
 `/api/assets`, `/api/segments` (filters `asset_id`, `q`, `status`, `limit`),
 `/api/edls`, `/api/settings`, `/api/setup`. EDL writes are full-document
 replaces: `PUT /api/edls/{id}` and `POST /api/edls` require the complete
